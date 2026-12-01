@@ -651,16 +651,100 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const dl={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'text/plain'}));a.download=filename;a.click()}};
 async function loadDays(){const {data,error}=await sb.from('cash_days').select('id,payload');if(error){$('#msg').innerHTML='<div class="warn">Could not load data: '+esc(error.message)+'</div>';return}days={};data.forEach(r=>{const v=r.payload;if(v&&v.notes){if(v.out.length===7){v.out=v.out.slice(1);calc(v)}if(v.out.length===6)v.out=v.out.filter((_,i)=>i!==1);days[r.id]=v}})}
 async function boot(){isAdmin=['/admin','/asna','/shabeeb'].includes(location.pathname.replace(/\/+$/,''));col=true;conn=true;await loadDays();await loadT();await loadInv();await loadCfg();route();greet();ntCheck();setInterval(autoRefresh,30000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoRefresh()})}
+/* ================= RECONCILIATION (ERP vs NOQODI) ================= */
+const canRec=()=>view==='asna'||window._who==='Shabeeb';
+let REC={src:'noqodi',R:null,bn:'',en:''};
+const rn=x=>Math.round(x*100)/100,rd=s=>parseFloat(String(s).replace(/,/g,''))||0,DEC=/-?\d[\d,]*\.\d\d/g;
+function recBank(txt){const L=String(txt).split(/\r?\n/).map(s=>s.replace(/\u200e|\u200f|\u202a|\u202c/g,'').trim()),H={},rows={};
+ const g=(re)=>{for(const l of L){const m=l.match(re);if(m)return m[1].trim()}return''};
+ H.acct=g(/Account Name\s*:?\s*(.*?)(?:\s+Report Generation|$)/);H.entity=g(/Entity Name\s*:?\s*(.*?)(?:\s+To Date|$)/)||H.acct;H.wallet=g(/Wallet ID\s*:?\s*(\S+)/);
+ H.from=g(/From Date\s*:?\s*(\d\d-\w{3}-\d{4})/);H.to=g(/To Date\s*:?\s*(\d\d-\w{3}-\d{4})/);
+ const ob=g(/Opening Balance\s*:?\s*(-?[\d,]+\.\d\d)/);H.open=ob===''?null:rd(ob);
+ for(const l of L){const m=l.match(/^(\d{1,6})\s+(\d{8,})\s+([A-Z]+)\s+(\d\d-[A-Za-z]{3}-\d{4})\s+(\d\d:\d\d:\d\d)\s+(\S+)\s*(.*)$/);if(!m)continue;
+  const sr=+m[1];if(rows[sr])continue;const rest=m[7],nums=rest.match(DEC)||[];if(nums.length<4)continue;const n4=nums.slice(-4).map(rd),ids=(rest.match(/\b\d{9,}\b/g)||[]);
+  rows[sr]={sr,t:m[3],date:m[4],time:m[5],ref:m[6],deb:n4[0],cr:n4[1],bal:n4[3],seq:ids.length>1?ids[ids.length-2]:'',batch:ids.length?ids[ids.length-1]:''}}
+ H.rows=Object.values(rows).sort((a,b)=>a.sr-b.sr);return H}
+function recErp(txt){const L=String(txt).split(/\r?\n/).map(s=>s.replace(/[\u200e\u200f\u202a\u202c\u202d\u202e]/g,'').trim()),H={rows:[]};
+ for(const l of L){let m;if((m=l.match(/Period:?\s*(\d\d?-\w{3}-\d{4})\s*-\s*(\d\d?-\w{3}-\d{4})/))){H.from=m[1];H.to=m[2]}
+  if((m=l.match(/^\d{3,5}\s+(.*?)\s+Opening Balance\s+(-?[\d,]+\.\d\d)/)||l.match(/^(.*?)\s*Opening Balance\s+(-?[\d,]+\.\d\d)/))){H.open=rd(m[2]);H.acct=(m[1]||'').trim()}
+  if((m=l.match(/Ending Balance\s+(-?[\d,]+\.\d\d)/)))H.end=rd(m[1])}
+ let prev=H.open||0;
+ for(const l of L){const m=l.match(/^(.+?)\s+([A-Z]{1,4}\/\d\d\/\d+)\s+(\d+)\s+(\d\d?-[A-Za-z]{3}-\d{4})\s+(.*)$/);if(!m)continue;
+  const rest=m[5],ds=[...rest.matchAll(DEC)];if(ds.length<2)continue;const amt=rd(ds[0][0]),bal=rd(ds[1][0]),tail=rest.slice(ds[1].index+ds[1][0].length),memo=(tail.trim().split(/\s+/).pop()||'').replace(/\D/g,''),who=rest.slice(0,ds[0].index).trim();
+  const side=bal>prev?'D':'C';prev=bal;H.rows.push({type:m[1].trim(),ref:m[2],no:m[3],date:m[4],who,amt,bal,side,memo:/^\d{8,}$/.test(memo)?memo:'',memoRaw:tail.trim()})}
+ return H}
+function recMatch(B,E){const fee=a=>Math.abs(a-3)<.005||Math.abs(a-.15)<.005,bat={},seqM={},tops=[];
+ B.rows.forEach(r=>{if(r.t==='TOPUP'||!r.batch){tops.push(r);return}const b=bat[r.batch]=bat[r.batch]||{batch:r.batch,time:r.time,date:r.date,coll:0,chrg:0,vat:0,tot:0,n:0,erp:[],erpTot:0,refs:new Set()};
+  b.n++;b.tot=rn(b.tot+r.deb-r.cr);if(r.t==='COLL')b.coll=rn(b.coll+r.deb-r.cr);else if(r.t==='CHRG')b.chrg=rn(b.chrg+r.deb-r.cr);else if(r.t==='VAT')b.vat=rn(b.vat+r.deb-r.cr);else b.coll=rn(b.coll+r.deb-r.cr);
+  if(r.seq){(seqM[r.seq]=seqM[r.seq]||new Set()).add(r.batch)}});
+ const lost=[],otherE=[];
+ E.rows.forEach(e=>{if(!/sales invoice/i.test(e.type)){otherE.push(e);return}let b=null;if(e.memo){if(bat[e.memo])b=bat[e.memo];else if(seqM[e.memo]&&seqM[e.memo].size===1)b=bat[[...seqM[e.memo]][0]]}
+  if(b){b.erp.push(e);b.erpTot=rn(b.erpTot+(e.side==='C'?e.amt:-e.amt))}else lost.push(e)});
+ const out=[];let ok=0;
+ Object.values(bat).forEach(b=>{const d=rn(b.tot-b.erpTot);b.diff=d;b.inv=[...new Set(b.erp.map(e=>e.ref))].join(', ');b.who=[...new Set(b.erp.map(e=>e.who.replace(/^\[\d+\]\s*/,'')))].join(', ');
+  const es=rn(b.erp.filter(e=>!fee(e.amt)).reduce((s,e)=>s+e.amt,0)),ef=rn(b.erp.filter(e=>fee(e.amt)).reduce((s,e)=>s+e.amt,0));b.erpSvc=es;b.erpFee=ef;
+  if(Math.abs(d)<.005){ok++;return}
+  if(!b.erp.length)b.why='In NOQODI statement, not booked in ERP';
+  else{const w=[],ds=rn(b.coll-es),df=rn(b.chrg+b.vat-ef);if(Math.abs(ds)>=.005)w.push('Service amount: NOQODI '+f(b.coll)+' vs ERP '+f(es));if(Math.abs(df)>=.005)w.push(df>0?'NOQODI charges/VAT not fully booked in ERP ('+f(df)+')':'ERP has extra charges/VAT ('+f(-df)+')');b.why=w.join('; ')||'Amount differs'}
+  out.push(b)});
+ lost.forEach(e=>out.push({batch:'',time:'',date:e.date,coll:0,chrg:0,vat:0,tot:0,erp:[e],erpTot:e.side==='C'?e.amt:-e.amt,diff:rn(-(e.side==='C'?e.amt:-e.amt)),inv:e.ref,who:e.who.replace(/^\[\d+\]\s*/,''),why:'In ERP, reference not found in NOQODI statement ('+(e.memoRaw||'no reference')+')'}));
+ out.sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
+ const bTop=rn(tops.reduce((s,r)=>s+r.cr,0)),bTopFee=rn(tops.reduce((s,r)=>s+r.deb,0)),eTop=rn(otherE.filter(e=>e.side==='D').reduce((s,e)=>s+e.amt,0)),eTopFee=rn(otherE.filter(e=>e.side==='C').reduce((s,e)=>s+e.amt,0));
+ const eSales=rn(E.rows.filter(e=>/sales invoice/i.test(e.type)).reduce((s,e)=>s+(e.side==='C'?e.amt:-e.amt),0)),topDiff=rn((bTop-bTopFee)-(eTop-eTopFee)),sum=k=>rn(B.rows.filter(r=>r.t===k).reduce((s,r)=>s+r.deb-r.cr,0));
+ const bClose=B.rows.length?B.rows[B.rows.length-1].bal:null,bChain=B.open==null?null:rn(B.open-B.rows.reduce((s,r)=>s+r.deb-r.cr,0)),eChain=E.open==null?null:rn(E.open+E.rows.reduce((s,r)=>s+(r.side==='D'?r.amt:-r.amt),0));
+ const exp=rn(topDiff-out.reduce((s,b)=>s+b.diff,0)),cd=bClose==null||E.end==null?null:rn(bClose-E.end);
+ return{B,E,out,ok,eSales,nb:Object.keys(bat).length,bTop,bTopFee,eTop,eTopFee,topDiff,coll:sum('COLL'),chrg:sum('CHRG'),vat:sum('VAT'),bClose,bChain,eChain,cd,exp,unex:cd==null?null:rn(cd-exp),
+  bOk:bChain!=null&&bClose!=null&&Math.abs(bChain-bClose)<.005,eOk:eChain!=null&&E.end!=null&&Math.abs(eChain-E.end)<.005,erpN:E.rows.length}}
+const recTL=R=>/TRUE\s*LINE|TAWJEEH/i.test((R.B.entity||'')+' '+(R.B.acct||''));
+function recHtml(R,pr){const B=R.B,E=R.E,per=B.from&&B.to?(B.from===B.to?B.from:B.from+' to '+B.to):'',eper=E.from?(E.from===E.to?E.from:E.from+' to '+E.to):'',warn=[];
+ if(B.from&&E.from&&(B.from!==E.from||B.to!==E.to))warn.push('The bank statement period ('+per+') and the ERP period ('+eper+') are different.');
+ if(!R.bOk)warn.push('The bank statement rows could not all be read (opening balance + movements does not equal the closing balance). Please check the file.');
+ if(!R.eOk)warn.push('The ERP rows could not all be read (opening balance + movements does not equal the ending balance). Please check the file.');
+ if(R.unex!=null&&Math.abs(R.unex)>=.005)warn.push('Closing difference of '+f(R.unex)+' is not explained by the lines below.');
+ const s=(a,b,c,d)=>`<tr><td style="text-align:left">${a}</td><td>${b==null?'':f(b)}</td><td>${c==null?'':f(c)}</td><td${d!=null&&Math.abs(d)>=.005?' style="color:#b3202a;font-weight:700"':''}>${d==null?'':f(d)}</td></tr>`,
+ allok=!R.out.length&&Math.abs(R.topDiff)<.005&&(R.cd==null||Math.abs(R.cd)<.005),
+ ex=R.out.map(b=>`<tr><td style="text-align:left">${esc(b.time||'')}</td><td style="text-align:left;font-size:11px">${esc(b.batch)}</td><td style="text-align:left">${esc(b.inv||'')}</td><td style="text-align:left">${esc(b.who||'')}</td><td>${b.batch?f(b.tot):''}</td><td>${f(b.erpTot)}</td><td style="color:#b3202a;font-weight:700">${f(b.diff)}</td><td style="text-align:left">${esc(b.why)}</td></tr>`).join('');
+ return `<div class="rcb"><div style="padding:10px 14px;border-radius:10px;margin:0 0 12px;font-weight:700;${allok?'background:#e6f1df;color:#0f6b44':'background:#fbe9e9;color:#b3202a'}">${allok?'\u2713 FULLY RECONCILED \u2013 NOQODI statement and ERP agree':'\u26A0 DIFFERENCES FOUND \u2013 '+R.out.length+' item(s) to check'+(Math.abs(R.topDiff)>=.005?' + top-up difference':'')}</div>
+ ${warn.map(w=>`<div class="warn" style="margin:0 0 8px">${esc(w)}</div>`).join('')}
+ <table class="rct"><tr><th style="text-align:left">Summary</th><th>NOQODI statement</th><th>ERP</th><th>Difference</th></tr>
+ ${s('Opening balance',B.open,E.open,B.open!=null&&E.open!=null?rn(B.open-E.open):null)}
+ ${s('Top-ups to wallet',R.bTop,R.eTop,rn(R.bTop-R.eTop))}
+ ${s('Top-up fee and VAT',R.bTopFee,R.eTopFee,rn(R.bTopFee-R.eTopFee))}
+ ${s('Services paid ('+R.nb+' transactions)',rn(R.coll+R.chrg+R.vat),R.eSales,rn(R.coll+R.chrg+R.vat-R.eSales))}
+ <tr><td style="text-align:left;padding-left:22px;color:#666">\u2022 Service amounts</td><td>${f(R.coll)}</td><td></td><td></td></tr><tr><td style="text-align:left;padding-left:22px;color:#666">\u2022 NOQODI charges</td><td>${f(R.chrg)}</td><td></td><td></td></tr><tr><td style="text-align:left;padding-left:22px;color:#666">\u2022 VAT on charges</td><td>${f(R.vat)}</td><td></td><td></td></tr>
+ ${s('<b>Closing balance</b>',R.bClose,E.end,R.cd)}</table>
+ <p style="margin:10px 0 4px;font-size:12px;color:#555">${R.ok} of ${R.nb} NOQODI transactions match the ERP exactly${R.out.length?'. Items below need attention (positive difference = NOQODI paid more than ERP shows):':'.'}</p>
+ ${R.out.length?`<table class="rct"><tr><th>Time</th><th>NOQODI batch</th><th>ERP invoice</th><th>Customer</th><th>NOQODI</th><th>ERP</th><th>Difference</th><th>Reason</th></tr>${ex}<tr><td colspan="6" style="text-align:right;font-weight:700">Total of differences</td><td style="font-weight:700">${f(R.out.reduce((q,b)=>q+b.diff,0))}</td><td></td></tr></table>`:''}
+ ${Math.abs(R.topDiff)>=.005?`<p class="warn" style="margin-top:8px">Top-up entries differ by ${f(R.topDiff)} (NOQODI net ${f(R.bTop-R.bTopFee)} vs ERP net ${f(R.eTop-R.eTopFee)}).</p>`:''}
+ <p style="margin:8px 0 0;font-size:11px;color:#666">${esc(B.entity||B.acct||'')}${B.wallet?' \u00b7 Wallet '+esc(B.wallet):''} \u00b7 Statement ${esc(per)} \u00b7 ERP ${esc(eper)} \u00b7 ${R.erpN} ERP lines read</p></div>`}
+const RECCSS='.rct{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0}.rct th{background:#0f6b44;color:#fff;padding:7px 6px;border:1px solid #0b5636;font-weight:600;font-size:11.5px}.rct td{padding:6px;border:1px solid #d5dcd8;text-align:right}.rct tr:nth-child(even) td{background:#f6f9f7}';
+function recView(){const A=$('#app'),chip=(k,t,on)=>`<button class="btn ${on?'p':''}" onclick="recSrc('${k}')">${t}</button>`;
+ A.innerHTML=`<style>${RECCSS}</style><div class="card"><h2 style="margin:0 0 4px">Reconciliation</h2><p class="mu" style="margin:0 0 10px">Attach the bank / portal statement and the ERP GL Account Transactions report for the same day. The system matches them automatically.</p>
+ <div class="nav" style="margin:0 0 12px">${chip('noqodi','NOQODI',REC.src==='noqodi')}${chip('amwal','AMWAL',REC.src==='amwal')}${chip('mohre','MOHRE',REC.src==='mohre')}</div>
+ <div id="rcin">${REC.src==='noqodi'?`<div class="g g2"><div><label>NOQODI bank statement (PDF or Excel)</label><input type="file" id="rcb" accept=".pdf,.xls,.xlsx,.csv"></div><div><label>ERP GL Account Transactions (PDF or Excel)</label><input type="file" id="rce" accept=".pdf,.xls,.xlsx,.csv"></div></div>
+ <div style="margin-top:12px"><button class="btn p" id="rcgo" onclick="recRun()">Reconcile</button> <span class="mu" id="rcs"></span></div>`:`<p class="warn">The ${REC.src.toUpperCase()} reconciliation is not set up yet. Please send one sample statement and the matching ERP report and it will be added here.</p>`}</div></div><div id="rcres" style="margin-top:12px"></div><div id="sheet"></div>`;
+ if(REC.R&&REC.src==='noqodi')recDraw()}
+function recSrc(k){REC.src=k;recView()}
+function recDraw(){$('#rcres').innerHTML=`<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px"><button class="btn" onclick="recPrint()">Print</button><button class="btn" onclick="recCsv()">Download CSV</button></div>${recHtml(REC.R)}</div>`}
+async function recRun(){const fb=($('#rcb')||{}).files&&$('#rcb').files[0],fe=($('#rce')||{}).files&&$('#rce').files[0],st=$('#rcs');if(!fb||!fe)return alert('Please attach both the NOQODI statement and the ERP report.');
+ const btn=$('#rcgo');btn.disabled=true;try{st.textContent='Reading NOQODI statement\u2026';const bt=await erpText(fb);st.textContent='Reading ERP report\u2026';const et=await erpText(fe);REC.R=recCompare(bt,et);st.textContent='';recDraw()}catch(e){st.textContent='';alert('Could not read the files: '+(e.message||e))}btn.disabled=false}
+function recCompare(bt,et){const B=recBank(bt),E=recErp(et);if(!B.rows.length)throw new Error('No transactions found in the NOQODI statement. Is it the right file?');if(!E.rows.length)throw new Error('No entries found in the ERP report. Please attach the ERP "GL Account Transactions" report.');return recMatch(B,E)}
+function recPrint(){const R=REC.R;if(!R)return;const st=document.createElement('style');st.textContent='@page{size:A4 landscape;margin:8mm}';document.head.appendChild(st);
+ $('#sheet').innerHTML=`<div class="pr"><style>${RECCSS}</style>${recTL(R)?TLH:LH}<div class="tt">NOQODI RECONCILIATION</div>${recHtml(R,1)}<div style="margin-top:14px;display:flex;justify-content:space-between;font-size:11px;color:#444"><span>Prepared by: ________________</span><span>Verified by: ________________</span><span>Printed ${new Date().toLocaleString('en-GB',{timeZone:'Asia/Dubai'})}</span></div></div>`;
+ window._pt='NOQODI Reconciliation '+(R.B.from||'');printSheet();setTimeout(()=>st.remove(),2500)}
+async function recCsv(){const R=REC.R;if(!R)return;const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"',rows=[['NOQODI Reconciliation',R.B.from||'',R.B.to||''],[],['Item','NOQODI','ERP','Difference'],['Opening balance',R.B.open,R.E.open,''],['Top-ups',R.bTop,R.eTop,rn(R.bTop-R.eTop)],['Top-up fee and VAT',R.bTopFee,R.eTopFee,rn(R.bTopFee-R.eTopFee)],['Closing balance',R.bClose,R.E.end,R.cd],[],['Time','NOQODI batch','ERP invoice','Customer','NOQODI','ERP','Difference','Reason'],...R.out.map(b=>[b.time,b.batch,b.inv,b.who,b.batch?b.tot:'',b.erpTot,b.diff,b.why])];
+ await dl.save({filename:'NOQODI Reconciliation '+(R.B.from||'')+'.csv',data:rows.map(r=>r.map(q).join(',')).join('\n')})}
+
 /* ================= NAVIGATION: AMER / TAWJEEH THUMBNAILS ================= */
 document.head.insertAdjacentHTML('beforeend','<style>.nav .crumb{border:0;background:none;padding:2px 4px;font-weight:600;color:var(--ac);cursor:pointer;font:inherit}.nav .sep{color:var(--mu)}.nav .tb{border-radius:10px}</style>');
-const SECN={amer:'AMER',tawjeeh:'TAWJEEH',msg:'MESSAGES'},SUBN={daily:'Daily Activity',monthly:'Monthly Activity',dtc:'DTC Invoice'},
+const SECN={amer:'AMER',tawjeeh:'TAWJEEH',rec:'RECONCILIATION',msg:'MESSAGES'},SUBN={daily:'Daily Activity',monthly:'Monthly Activity',dtc:'DTC Invoice'},
  TABN={cb:'Cash Book',rp:'Reports',ex:'Daily Expense Sheet',ab:'Account Balance & Sales Report',vf:'Verification',em:'Employee Report',me:'Monthly Expense Sheet',pl:'Profit & Loss',tc:'Cashbook',tr:'Reports',tb:'Closing Account Balance',tp:'Profit & Loss',pr:'P&L Report',emr:'Employee Report',tq:'P&L Report'},
  userName=()=>CASH[view]||window._who||'Admin',bk=()=>CASH[view]?view:'asna';
-function tabsFor(S,B){if(S==='tawjeeh'){if(window._who!=='Shabeeb')return['tc','tr'];return B==='daily'?['tc','tr','tb','em']:B==='monthly'?['tp','tq','emr']:[]}if(B==='daily')return view==='thasleena'?['cb','rp','ex']:['cb','rp','ex','ab','em','vf'];if(B==='monthly')return['me','pl','pr','emr'];return[]}
+function tabsFor(S,B){if(S==='rec')return[];if(S==='tawjeeh'){if(window._who!=='Shabeeb')return['tc','tr'];return B==='daily'?['tc','tr','tb','em']:B==='monthly'?['tp','tq','emr']:[]}if(B==='daily')return view==='thasleena'?['cb','rp','ex']:['cb','rp','ex','ab','em','vf'];if(B==='monthly')return['me','pl','pr','emr'];return[]}
 function go(S,B,T){window._sec=S||'';window._sub=B||'';window._tb=T||'';render()}
 const navInsert=()=>{if(view&&!$('#nb'))$('#app').insertAdjacentHTML('afterbegin',adminTabs())};
 function adminTabs(){const S=window._sec||'',B=window._sub||'',T=window._tb||'',cr=[[userName(),"go('','','')"]];
- if(S)cr.push([SECN[S],S==='tawjeeh'?(window._who==='Shabeeb'?"go('tawjeeh','','')":"go('tawjeeh','','tc')"):S==='msg'?"go('msg','','')":(view==='thasleena'?"go('amer','daily','cb')":"go('amer','','')")]);
+ if(S)cr.push([SECN[S],S==='tawjeeh'?(window._who==='Shabeeb'?"go('tawjeeh','','')":"go('tawjeeh','','tc')"):S==='rec'?"go('rec','','')":S==='msg'?"go('msg','','')":(view==='thasleena'?"go('amer','daily','cb')":"go('amer','','')")]);
  if(S==='amer'&&B&&view!=='thasleena')cr.push([SUBN[B],B==='daily'?"go('amer','daily','cb')":B==='monthly'?"go('amer','monthly','me')":"go('amer','dtc','')"]);
  if(S==='tawjeeh'&&B&&window._who==='Shabeeb')cr.push([SUBN[B],B==='daily'?"go('tawjeeh','daily','tc')":"go('tawjeeh','monthly','tp')"]);
  const tabs=tabsFor(S,B);
@@ -671,7 +755,7 @@ function tlSub(){return ''}
 function renderNav(){if(!view){$('#nav').innerHTML=[['','Home'],['asna','Asna'],['thasleena','Thasleena'],['admin','Admin'],['shabeeb','Shabeeb']].map(([h,t])=>`<a href="/${h}" class="${h===''?'on':''}">${t}</a>`).join('')}else $('#nav').innerHTML=`<b style="font-size:26px">${esc(userName())}</b>`}
 function setHeader(){const on=window._sec==='tawjeeh'&&!!view,a=$('#hl'),b=$('#hr'),n=$('#hn');if(!a)return;a.src=on?'/logo-tawjeeh.png':'/logo-amer.png';b.src=on?'/logo-trueline.png':'/logo-truelink.png';n.textContent=on?TLN:'True Link Government Transaction Center LLC'}
 function thumbs(S){const c=(t,sub,a)=>`<div class="card lk" style="cursor:pointer" onclick="${a}"><b>${t}</b><span class="mu">${sub}</span></div>`;let h='';
- if(!S)h=c('AMER','Daily and monthly activity',view==='thasleena'?"go('amer','daily','cb')":"go('amer','','')")+c('TAWJEEH',window._who==='Shabeeb'?'Daily and monthly activity':'Cashbook, reports and closing balance',window._who==='Shabeeb'?"go('tawjeeh','','')":"go('tawjeeh','','tc')")+(window._who==='Shabeeb'?c('MESSAGES','Send a message to all open pages',"go('msg','','')"):'');
+ if(!S)h=c('AMER','Daily and monthly activity',view==='thasleena'?"go('amer','daily','cb')":"go('amer','','')")+c('TAWJEEH',window._who==='Shabeeb'?'Daily and monthly activity':'Cashbook, reports and closing balance',window._who==='Shabeeb'?"go('tawjeeh','','')":"go('tawjeeh','','tc')")+(canRec()?c('RECONCILIATION','Bank / portal statements vs ERP',"go('rec','','')"):'')+(window._who==='Shabeeb'?c('MESSAGES','Send a message to all open pages',"go('msg','','')"):'');
  else if(S==='tawjeeh')h=c('DAILY ACTIVITY','Cashbook, reports, closing balance, employee report',"go('tawjeeh','daily','tc')")+c('MONTHLY ACTIVITY','Profit &amp; loss, P&amp;L report, employee report',"go('tawjeeh','monthly','tp')");
  else{h=c('DAILY ACTIVITY','Cash book, reports, expense sheet, balances, verification',"go('amer','daily','cb')")+c('MONTHLY ACTIVITY','Monthly expense sheet and profit &amp; loss',"go('amer','monthly','me')");
   if(view==='admin')h+=c('DTC INVOICE','Create and print tax invoices',"window._ivm='form';window._ie=null;go('amer','dtc','')")}
@@ -688,6 +772,7 @@ function render(){window._corr=null;renderNav();setHeader();chInit();
  let S=window._sec||'',B=window._sub||'',T=window._tb||'';
  if(view==='thasleena'&&S==='amer')B='daily';
  if(S==='msg'&&window._who!=='Shabeeb')S='';
+ if(S==='rec'&&!canRec())S='';
  if(S==='amer'&&B==='dtc'&&view!=='admin')B='';
  if(S==='amer'&&B==='monthly'&&!isAdmin)B='';
  if(S==='amer'&&B==='daily'&&!tabsFor('amer','daily').includes(T))T='cb';
@@ -702,6 +787,7 @@ function render(){window._corr=null;renderNav();setHeader();chInit();
  else if(S==='amer'&&B==='monthly'){if(T==='pl')plView();else if(T==='pr')plRepView('amer');else if(T==='emr')empMonth();else adminExp()}
  else if(S==='amer'&&B==='dtc'){if(window._ivm==='list')invList();else invForm()}
  else if(S==='tawjeeh'){if(T==='em')empRep('temp');else if(T==='emr')empMonth('temp');else if(T==='tr')tlReport();else if(T==='tb')tcbView();else if(T==='tp')plView('tj');else if(T==='tq')plRepView('tj');else tlEntry()}
+ else if(S==='rec')recView();
  else if(S==='msg')bcView();
  navInsert()}
 async function autoRefresh(){if(document.hidden||window._corr||!view)return;try{await loadDays();{const mg=$('#msg');if(mg&&CASH[view]){const n=list(view).filter(d=>(d.vr||[]).some(x=>x.open)).length;if(window._nOpen!==undefined&&n>window._nOpen)ding();window._nOpen=n;mg.innerHTML=vrBanner()+(conn?'':'<div class="warn">Not connected to the database. Please check your internet connection and the settings in config.js.</div>')}}ntCheck();loadCfg().then(()=>{if(document.getElementById('epc'))upd()});const sh=$('#sheet'),open=sh&&sh.innerHTML,S=window._sec||'',B=window._sub||'',T=window._tb||'';
@@ -814,7 +900,7 @@ async function printDay(){const id=window._ec+'_'+$('#dt').value;
 function plPrintRow(m){const x=PR.rows.find(r=>r.m===m);if(!x)return;const sv=P,p=x.p;P={k:PR.k,m,ts:p.ts,td:p.td,tc:p.tc,exp:p.exp,note:p.note||PLN};window._rowPrep=p.prep||p.by||'';plPrint();window._rowPrep=null;P=sv}
 
 /* ---------- submit animation screens + automatic update ---------- */
-const BUILD='20261130-140000';
+const BUILD='20261201-130000';
 document.head.insertAdjacentHTML('beforeend','<style>.sxov{position:fixed;top:0;bottom:0;left:0;right:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;overflow:hidden;padding:calc(24px + env(safe-area-inset-top,0px)) 24px calc(24px + env(safe-area-inset-bottom,0px));animation:sxfade .4s ease both}.sxov.sxg{background:radial-gradient(circle at 50% 32%,#2cc085 0%,#0f6b44 72%)}.sxov.sxr{background:radial-gradient(circle at 50% 32%,#e8575f 0%,#97161f 76%)}.sxic{position:relative;width:150px;height:150px;display:grid;place-items:center;animation:sxpop .7s cubic-bezier(.2,1.4,.4,1) both}.sxic svg{position:relative;z-index:1}.sxwave{position:absolute;top:0;bottom:0;left:0;right:0;border-radius:50%;border:3px solid rgba(255,255,255,.7);animation:sxring 2.2s ease-out infinite}.sxwave.sxw2{animation-delay:1.1s}.sxov h1{font-size:clamp(32px,8vw,56px);margin:20px 0 6px;letter-spacing:.01em;color:#fff;animation:sxrise .7s .5s ease both}.sxov .sxm{font-size:clamp(16px,3.6vw,22px);margin:0 0 10px;max-width:560px;animation:sxrise .7s .7s ease both}.sxov .sxs{font-size:13px;opacity:.9;max-width:480px;margin:0 0 26px;animation:sxrise .7s .9s ease both}.sxok{font:inherit;font-weight:700;border:0;border-radius:999px;padding:12px 28px;background:#fff;cursor:pointer;animation:sxrise .7s 1.1s ease both}.sxg .sxok{color:#0f6b44}.sxr .sxok{color:#97161f}.sxg .sxcirc{stroke-dasharray:340;stroke-dashoffset:340;animation:sxdraw .8s .25s ease forwards}.sxg .sxchk{stroke-dasharray:80;stroke-dashoffset:80;animation:sxdraw .5s .95s ease forwards}.sxr .sxtri{stroke-dasharray:300;stroke-dashoffset:300;animation:sxdraw .8s .25s ease forwards}.sxr .sxex{opacity:0;animation:sxfade .3s 1s ease forwards}.sxr svg{animation:sxshake .6s 1.1s ease 2}.sxcf{position:absolute;top:-6%;width:10px;height:16px;border-radius:2px;background:var(--c);left:var(--x);opacity:.9;animation:sxfall var(--t) var(--d) linear infinite}.sxbar{position:absolute;left:0;bottom:0;height:5px;width:100%;background:rgba(255,255,255,.75);transform-origin:left;animation:sxbar 7s linear forwards}@keyframes sxfade{from{opacity:0}to{opacity:1}}@keyframes sxpop{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes sxrise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}@keyframes sxdraw{to{stroke-dashoffset:0}}@keyframes sxring{0%{transform:scale(.7);opacity:.7}100%{transform:scale(2.1);opacity:0}}@keyframes sxbar{to{transform:scaleX(0)}}@keyframes sxshake{0%,100%{transform:rotate(0)}25%{transform:rotate(-7deg)}75%{transform:rotate(7deg)}}@keyframes sxfall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(112vh) rotate(540deg)}}@media (prefers-reduced-motion:reduce){.sxov *,.sxov{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}}#upd{background:#0f6b44;color:#fff;text-align:center;font-weight:600;padding:11px 14px}#upd button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:5px 12px;margin-left:8px;cursor:pointer}</style>');
 const SXG='<svg viewBox="0 0 120 120" width="150" height="150" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><circle class="sxcirc" cx="60" cy="60" r="54" fill="rgba(255,255,255,.14)"/><path class="sxchk" d="M36 62 l17 17 l32 -36"/></svg>',
  SXR='<svg viewBox="0 0 120 120" width="150" height="150" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path class="sxtri" d="M60 14 L108 98 H12 Z" fill="rgba(255,255,255,.14)"/><g class="sxex"><path d="M60 44 V68"/><circle cx="60" cy="82" r="1.5"/></g></svg>';
