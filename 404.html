@@ -1237,7 +1237,7 @@ async function printDay(){const id=window._ec+'_'+$('#dt').value;
 function plPrintRow(m){const x=PR.rows.find(r=>r.m===m);if(!x)return;const sv=P,p=x.p;P={k:PR.k,m,ts:p.ts,td:p.td,tc:p.tc,exp:p.exp,note:p.note||PLN};window._rowPrep=p.prep||p.by||'';plPrint();window._rowPrep=null;P=sv}
 
 /* ---------- submit animation screens + automatic update ---------- */
-const BUILD='20261210-113000';
+const BUILD='20261210-124500';
 document.head.insertAdjacentHTML('beforeend','<style>.sxov{position:fixed;top:0;bottom:0;left:0;right:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;overflow:hidden;padding:calc(24px + env(safe-area-inset-top,0px)) 24px calc(24px + env(safe-area-inset-bottom,0px));animation:sxfade .4s ease both}.sxov.sxg{background:radial-gradient(circle at 50% 32%,#2cc085 0%,#0f6b44 72%)}.sxov.sxr{background:radial-gradient(circle at 50% 32%,#e8575f 0%,#97161f 76%)}.sxic{position:relative;width:150px;height:150px;display:grid;place-items:center;animation:sxpop .7s cubic-bezier(.2,1.4,.4,1) both}.sxic svg{position:relative;z-index:1}.sxwave{position:absolute;top:0;bottom:0;left:0;right:0;border-radius:50%;border:3px solid rgba(255,255,255,.7);animation:sxring 2.2s ease-out infinite}.sxwave.sxw2{animation-delay:1.1s}.sxov h1{font-size:clamp(32px,8vw,56px);margin:20px 0 6px;letter-spacing:.01em;color:#fff;animation:sxrise .7s .5s ease both}.sxov .sxm{font-size:clamp(16px,3.6vw,22px);margin:0 0 10px;max-width:560px;animation:sxrise .7s .7s ease both}.sxov .sxs{font-size:13px;opacity:.9;max-width:480px;margin:0 0 26px;animation:sxrise .7s .9s ease both}.sxok{font:inherit;font-weight:700;border:0;border-radius:999px;padding:12px 28px;background:#fff;cursor:pointer;animation:sxrise .7s 1.1s ease both}.sxg .sxok{color:#0f6b44}.sxr .sxok{color:#97161f}.sxg .sxcirc{stroke-dasharray:340;stroke-dashoffset:340;animation:sxdraw .8s .25s ease forwards}.sxg .sxchk{stroke-dasharray:80;stroke-dashoffset:80;animation:sxdraw .5s .95s ease forwards}.sxr .sxtri{stroke-dasharray:300;stroke-dashoffset:300;animation:sxdraw .8s .25s ease forwards}.sxr .sxex{opacity:0;animation:sxfade .3s 1s ease forwards}.sxr svg{animation:sxshake .6s 1.1s ease 2}.sxcf{position:absolute;top:-6%;width:10px;height:16px;border-radius:2px;background:var(--c);left:var(--x);opacity:.9;animation:sxfall var(--t) var(--d) linear infinite}.sxbar{position:absolute;left:0;bottom:0;height:5px;width:100%;background:rgba(255,255,255,.75);transform-origin:left;animation:sxbar 7s linear forwards}@keyframes sxfade{from{opacity:0}to{opacity:1}}@keyframes sxpop{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes sxrise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}@keyframes sxdraw{to{stroke-dashoffset:0}}@keyframes sxring{0%{transform:scale(.7);opacity:.7}100%{transform:scale(2.1);opacity:0}}@keyframes sxbar{to{transform:scaleX(0)}}@keyframes sxshake{0%,100%{transform:rotate(0)}25%{transform:rotate(-7deg)}75%{transform:rotate(7deg)}}@keyframes sxfall{0%{transform:translateY(0) rotate(0)}100%{transform:translateY(112vh) rotate(540deg)}}@media (prefers-reduced-motion:reduce){.sxov *,.sxov{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}}#upd{background:#0f6b44;color:#fff;text-align:center;font-weight:600;padding:11px 14px}#upd button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:5px 12px;margin-left:8px;cursor:pointer}</style>');
 const SXG='<svg viewBox="0 0 120 120" width="150" height="150" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><circle class="sxcirc" cx="60" cy="60" r="54" fill="rgba(255,255,255,.14)"/><path class="sxchk" d="M36 62 l17 17 l32 -36"/></svg>',
  SXR='<svg viewBox="0 0 120 120" width="150" height="150" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path class="sxtri" d="M60 14 L108 98 H12 Z" fill="rgba(255,255,255,.14)"/><g class="sxex"><path d="M60 44 V68"/><circle cx="60" cy="82" r="1.5"/></g></svg>';
@@ -1770,29 +1770,32 @@ function btReport(ns){const y=window.scrollY;const R=BTR;if(!R)return;const c=k=
 async function btCsv(){const R=BTR;if(!R)return;const q=a=>a.map(r=>'"'+String(r==null?'':r).replace(/"/g,'""')+'"').join(','),SRA=btStRows(1);
  const t=[q(['STATEMENT ENTRIES']),q(['Date','Name','Ref no','Ref ID','IBAN','Debit','Credit','Slip customer','Slip date','Note / remark','Entry done']),...SRA.map(o=>{const mm=btMain(o.r.text),k=btKey(o.r),rm=BTRM[k];return q([o.r.date,mm.name||'',mm.refno||'',mm.refid||'',mm.iban||'',o.kind==='dr'?o.dr:'',o.kind==='cr'?o.am[0]:'',o.x?o.x.s.name:(o.kind==='cr'?'No slip received':''),o.x?o.x.s.date:'',o.kind==='dr'?(rm?rm.t:''):(o.x?(o.x.st==='matched'?'Matched':o.x.why):''),BTN[k]?'Done ('+BTN[k].by+')':''])}),'',q(['SLIPS CHECKED']),q(['Slip date','Customer','Amount','Reference','Added by','Result','Note','Statement date']),...R.R.map(x=>q([x.s.date,x.s.name,x.s.amount,x.s.ref||'',x.s.by||'',x.st==='matched'?'Matched':x.st==='check'?'Check':'Not found',x.why,(x.row||{}).date||'']))].join('\n');await dl.save({filename:'Bank Transfer Report '+today()+'.csv',data:t})}
 
-/* ===== statement PDF -> rows with exact narration (header/footer skipped, narration stays with its own transaction) ===== */
 const btNarr=r=>String((r&&(r.narr||r.desc||r.text))||'').trim(),btNarrHtml=r=>esc(btNarr(r));
-function btPdfRows(pages){const rows=[],RX=/^-?\d{1,3}(,\d{3})*\.\d{2}$|^-?\d+\.\d{2}$/;let H={},last=null;
- pages.forEach(pg=>{const ls=[];pg.slice().sort((a,b)=>a.y-b.y||a.x-b.x).forEach(i=>{const l=ls.find(l=>Math.abs(l.y-i.y)<3);l?l.t.push(i):ls.push({y:i.y,t:[i]})});ls.forEach(l=>l.t.sort((a,b)=>a.x-b.x));
-  const KW=['date','transaction','running','narration','description','debit','credit','balance','value','details','particulars','withdrawal','deposit'],body=[];let hy=-1;
-  ls.forEach(l=>{const low=l.t.map(i=>i.s).join(' ').toLowerCase(),hw=KW.filter(w=>new RegExp('\\b'+w+'\\b').test(low)).length+(/cred\s*it|deb\s*it/.test(low)?1:0);
-   if(hw>=3&&!l.t.some(i=>btDay(i.s))){hy=l.y;for(let k=0;k<l.t.length;k++){const i=l.t[k],nx=l.t[k+1],c=i.x+(i.w||0)/2;let w=i.s.toLowerCase().trim(),cc=c;if(nx&&/^(cred|deb|bal|narr)$/.test(w)){const m=w+nx.s.toLowerCase().trim();if(/^(credit|debit|balance|narration)/.test(m)){w=m;cc=(i.x+nx.x+(nx.w||0))/2}}
-     if(/^(credits?|deposits?)$/.test(w))H.cr=cc;else if(/^(debits?|withdrawals?)$/.test(w))H.dr=cc;else if(/^balance$/.test(w))H.bal=cc;else if(/^(narration|description|details|particulars)$/.test(w))H.nar=i.x}return}
-   if(/\bpage\s*\d+\s*(of|\/)\s*\d+\b/.test(low)&&l.t.length<9)return;
-   body.push(l)});for(let k=body.length-1;k>=0;k--)if(hy>=0&&body[k].y<hy)body.splice(k,1);
-  const isDate=i=>btDay(i.s)&&(H.nar==null||i.x<H.nar-3),A=body.filter(l=>l.t.slice(0,3).some(isDate));if(!A.length&&!last)return;
-  const pre=A.length?body.filter(l=>l.y<A[0].y).length:0,near=pre>0;
-  A.forEach(l=>{l.row={date:btDay(l.t.find(isDate).s),lines:[]};rows.push(l.row)});
-  let cur=null;body.forEach(l=>{if(l.row){cur=l.row;l.row.lines.push(l);return}
-   if(near){let b=null,bd=1e9;A.forEach(q=>{const d=Math.abs(q.y-l.y);if(d<bd){bd=d;b=q}});if(b)b.row.lines.push(l)}
-   else if(cur)cur.lines.push(l);else if(last)last.lines.push(l)});
-  if(A.length)last=A[A.length-1].row;
-  A.forEach(()=>{})});
- const numX=Math.min(...['cr','dr','bal'].map(k=>H[k]).filter(v=>v!=null));
- return rows.map(r=>{const nar=[],am=[];r.lines.sort((a,b)=>a.y-b.y).forEach(l=>l.t.forEach(i=>{const c=i.x+(i.w||0)/2,isAm=RX.test(i.s)&&(isFinite(numX)?c>numX-60:true);
-   if(isAm)am.push(i);else if(btDay(i.s)&&(H.nar==null||i.x<H.nar-3))return;else nar.push(i.s)}));
+/* ===== statement PDF -> rows (table layout: narration block belongs to the row whose date/amounts sit inside it) ===== */
+function btPdfRows(pages){const rows=[],RX=/^-?\d{1,3}(,\d{3})*\.\d{2}$|^-?\d+\.\d{2}$/,HW=/^(transaction|date|value|narration|debit|credit|balance|running|withdrawals?|deposits?|details|description|particulars)$/i;let H={},last=null;
+ const grp=its=>{const ls=[];its.slice().sort((a,b)=>a.y-b.y||a.x-b.x).forEach(i=>{const l=ls.find(l=>Math.abs(l.y-i.y)<3);l?l.t.push(i):ls.push({y:i.y,t:[i]})});ls.forEach(l=>l.t.sort((a,b)=>a.x-b.x));return ls};
+ const setH=i=>{const w=i.s.trim().toLowerCase(),c=i.x+(i.w||0)/2;if(/^(credits?|deposits?)$/.test(w))H.cr=c;else if(/^(debits?|withdrawals?)$/.test(w))H.dr=c;else if(/^balance$/.test(w))H.bal=c;else if(/^(narration|description|details|particulars)$/.test(w))H.nar=i.x};
+ pages.forEach(pg=>{let its=pg.slice(),hb=null;const nit=its.find(i=>/^(narration|particulars)$/i.test(i.s.trim()));
+  if(nit){const hi=its.filter(i=>Math.abs(i.y-nit.y)<28&&HW.test(i.s.trim()));hi.forEach(setH);hb=Math.max(...hi.map(i=>i.y))}
+  else{grp(its).forEach(l=>{const low=l.t.map(i=>i.s).join(' ').toLowerCase(),hw=['date','transaction','running','narration','description','debit','credit','balance','value','details','particulars','withdrawal','deposit'].filter(w=>new RegExp('\\b'+w+'\\b').test(low)).length;if(hw>=3&&!l.t.some(i=>btDay(i.s))){l.t.forEach(setH);hb=l.y}})}
+  if(hb!=null)its=its.filter(i=>i.y>hb+1);
+  const body=grp(its).filter(l=>!(/\bpage\s*\d+\s*(of|\/)\s*\d+\b/i.test(l.t.map(i=>i.s).join(' '))&&l.t.length<9));
+  const numX=Math.min(...['cr','dr','bal'].map(k=>H[k]).filter(v=>v!=null)),isDate=i=>btDay(i.s)&&(H.nar==null||i.x<H.nar-3),isAm=i=>RX.test(i.s)&&(isFinite(numX)?i.x+(i.w||0)/2>numX-60:true);
+  body.forEach(l=>{l.d=l.t.filter(isDate);l.a=l.t.filter(isAm);l.n=l.t.filter(i=>!isDate(i)&&!isAm(i))});
+  const A=body.filter(l=>l.d.length),NL=body.filter(l=>l.n.length);if(!A.length&&!last)return;
+  const gaps=[];for(let k=1;k<NL.length;k++)gaps.push(NL[k].y-NL[k-1].y);const pos=gaps.filter(g=>g>2).sort((a,b)=>a-b),lh=pos.length?pos[Math.floor(pos.length*.25)]:12,thr=lh*1.55,blocks=[];let cur=null;
+  NL.forEach(l=>{if(cur&&l.y-cur.end<=thr){cur.lines.push(l);cur.end=l.y}else{cur={start:l.y,end:l.y,lines:[l]};blocks.push(cur)}});
+  const R=A.map(l=>({date:btDay(l.d[0].s),y:l.y,lines:new Set([l])}));rows.push(...R);const near=y=>{let b=null,bd=1e9;R.forEach(r=>{const d=Math.abs(r.y-y);if(d<bd){bd=d;b=r}});return b};
+  blocks.forEach(b=>{const inA=R.filter(r=>r.y>=b.start-lh*.9&&r.y<=b.end+lh*.9);
+   if(inA.length===1)b.lines.forEach(l=>inA[0].lines.add(l));
+   else if(inA.length>1)b.lines.forEach(l=>{let t=inA[0],bd=1e9;inA.forEach(r=>{const d=Math.abs(r.y-l.y);if(d<bd){bd=d;t=r}});t.lines.add(l)});
+   else if(R.length&&!(last&&b.end<R[0].y-lh*2.5))b.lines.forEach(l=>near(l.y).lines.add(l));
+   else if(last)b.lines.forEach(l=>last.lines.add(l))});
+  if(R.length)last=R[R.length-1]});
+ return rows.map(r=>{const L=[...r.lines].sort((a,b)=>a.y-b.y),nar=[],am=[];L.forEach(l=>{(l.n||[]).forEach(i=>nar.push(i.s));(l.a||[]).forEach(i=>am.push(i))});
   let cr=null,dr=null;if(H.cr!=null)am.forEach(i=>{const c=i.x+(i.w||0)/2;let best='cr',bd=Math.abs(c-H.cr);if(H.dr!=null&&Math.abs(c-H.dr)<bd){best='dr';bd=Math.abs(c-H.dr)}if(H.bal!=null&&Math.abs(c-H.bal)<bd)best='bal';if(best==='cr')cr=btNum(i.s);else if(best==='dr')dr=btNum(i.s)});
   const narr=nar.join(' ').replace(/\s+/g,' ').trim();return{date:r.date,text:narr,narr,nums:am.map(i=>btNum(i.s)),cr:cr>0?cr:null,dr:dr>0?dr:null,cols:H.cr!=null}})}
+
 
 boot();
 </script></body></html>
